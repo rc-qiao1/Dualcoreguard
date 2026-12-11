@@ -1,0 +1,25 @@
+# build artifacts
+*.o
+*.ko
+*.elf
+*.bin
+*.img
+build/
+out/
+
+# editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# local config & data (never commit secrets or runtime data)
+*.local.conf
+*.db
+*.db-wal
+*.db-shm
+logs/
+
+# archives
+*.zip
