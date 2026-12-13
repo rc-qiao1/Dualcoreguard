@@ -1,26 +1,355 @@
-# 阶段 0 SDK 审计报告
+# DualCoreGuard — Stage 0 审计报告
 
-每项写结论 + 证据（文件路径/命令输出/截图），不写猜测。审计结论回填《项目说明书-定型版》未确认项。
+**项目名称：** 基于 RK3568 AMP 的工业设备舱监测与实时保护终端
+**项目代号：** DualCoreGuard
+**审计阶段：** Stage 0 — 开发环境、系统基线与 AMP 基础设施确认
+**审计日期：** 2026-12-13
+**目标硬件：** 讯为 iTOP-RK3568（底板 V2.0），4GB RAM + 32GB eMMC
+**目标系统：** Linux 4.19.232
+**报告性质：** 阶段性技术审计记录。结论与原始输出放在同一文件；没有留存完整逐行回显的内容明确标为摘要，不以摘要冒充原始日志。
 
-| # | 审计项 | 查法 | 结论 | 证据 |
-|---|---|---|---|---|
-| 1 | IPC 设施（RPMsg/Mailbox/中断） | SDK 搜 rpmsg/mailbox/virtio 驱动与 DTS 节点 | | |
-| 2 | reserved-memory 全景与空闲区 | 读 AMP DTS + 板上 `cat /proc/iomem` | | |
-| 3 | rootfs init 类型 | `/sbin/init` 指向、进程树、有无 systemctl | | |
-| 4 | 看门狗归属 | DTS 节点 + `/dev/watchdog*` | | |
-| 5 | SARADC 归属 | DTS 节点 + IIO 设备 | | |
-| 6 | 板载 RS485 的 UART 与 DE 脚 | 原理图 | | |
-| 7 | UART9 引脚冲突 | 原理图 + DTS pinctrl | | |
-| 8 | 单核复位能力与副作用 | 读 boot_cpu 驱动源码 | | |
-| 9 | 分区布局与可用空间 | `cat /proc/partitions`、`df -h` | | |
-| 10 | U-Boot 回滚能力 | bootcount/altbootcmd/AVB 配置 | | |
-| 11 | MQTT 库交叉编译 | VM 里编 Paho C 或 mosquitto 客户端试跑 | | |
-| 12 | 构建依赖与全编译时长 | `./build.sh all` 记录 | | |
-| 13 | SDK/Kernel/工具链版本 | 版本文件/编译输出 | | |
+---
 
-## IPC 路线决策
+## 1. 审计结论总览
 
-按审计结果选：路线 1 RPMsg / 路线 2 Mailbox+中断共享内存环 / 路线 3 轮询共享内存环（保底）。
+| # | 审计项目 | 结论 | 状态 |
+|---:|---|---|---|
+| 1 | 自编译整机镜像身份 | `update-selfbuild-20261211.img` SHA256 已复核一致 | 通过 |
+| 2 | 板端系统启动 | 烧录后正常启动，运行 Linux 4.19.232 | 通过 |
+| 3 | 用户空间初始化体系 | 使用 BusyBox init，非 systemd | 已确认 |
+| 4 | 根分区空间 | 根分区可用空间约 27.6G（采集时） | 已确认 |
+| 5 | Linux CPU 可见性 | 板端 `nproc` 为 3 | 已确认 |
+| 6 | AMP CPU 状态 | `/sys/rk_amp/boot_cpu` 只读查询显示 AMP CPU on | 通过 |
+| 7 | AMP CPU 控制路径 | `boot_cpu on/off` 经 SMC 请求安全固件执行 AMP CPU 配置 | 已确认 |
+| 8 | reserved-memory 布局 | `amp-shmem`、`rpmsg`、`rpmsg-dma`、`mcu` 四区已确认 | 已确认 |
+| 9 | Watchdog 设备注册 | `/dev/watchdog` 与 `/dev/watchdog0` 已注册 | 已确认 |
+| 10 | SARADC IIO 注册 | `iio:device0` 对应 `fe720000.saradc` | 已确认 |
+| 11 | HAL 交叉工具链 | `arm-none-eabi` GNU Arm Embedded Toolchain 10.2.1 | 已确认 |
+| 12 | 底板 V2.0 RS485 接口 | RS485 复用 UART7（ttyS7），方向控制 GPIO 为 GPIO0_C6 | 已确认 |
+| 13 | RPMsg reserved memory / Host | Linux 识别 RPMsg 区域，Rockchip RPMsg probe 成功 | 通过 |
+| 14 | VirtIO / vring | vring0、vring1 初始化，RPMsg Host online | 通过 |
+| 15 | 内核 RPMsg 配置 | RPMSG、RPMSG_CHAR、RPMSG_ROCKCHIP、RPMSG_VIRTIO、MAILBOX 已启用 | 通过 |
+| 16 | Linux RPMsg endpoint | 未发现 `/dev/rpmsg*`，rpmsg devices 目录为空 | 未建立 |
+| 17 | AMP SDK 通信软件基础 | SDK 含 OpenAMP、RPMsg-Lite 库及测试代码 | 具备基础 |
+| 18 | RK3568 HAL 主程序接入 | 当前 `main()` 未调用 RPMsg 初始化/测试流程 | 尚未接入 |
+| 19 | RPMsg 端到端收发 | 当前证据未证明 Linux 与 AMP 之间消息收发成功 | 未验证 |
+| 20 | CPU3 HAL GPIO 执行及基线恢复 | LED9 闪烁验证通过；随后恢复自编译整机镜像 | 通过 |
 
-- 选择：
-- 理由：
+### 1.1 总体结论
+
+**AMP 硬件运行基础、Linux Host 基础设施及 CPU3 HAL 独立执行能力已得到验证；Linux↔AMP RPMsg 通信链路尚未打通。** IPC 路线正式定版为 RPMsg（Linux 侧 Rockchip RPMsg / VirtIO Host + AMP HAL 侧 RPMsg-Lite），共享内存环降为备选。Stage 0 不宣称 RPMsg 端到端通信已完成。
+
+---
+
+## 2. 自编译整机镜像基线
+
+### 2.1 镜像信息
+
+| 项目 | 内容 |
+|---|---|
+| 镜像文件 | `update-selfbuild-20261211.img` |
+| 仓库相对路径 | `firmware/selfbuild/update-selfbuild-20261211.img`（镜像本身不入 Git，仅本地归档） |
+| SHA256 | `E139BA9FD783F7A2CE2E403C5B2276F3D84BCF33B1171CBB1F1F85294EC996CF` |
+| 商家镜像 SHA256 | `2F99C48D191D84FBE4FF7016A0BC2B66CAD668400DCA700FEBA0F612ACC63421` |
+| 烧录验证日期 | 2026-12-13 |
+| 文件哈希验证方式 | PowerShell `Get-FileHash -Algorithm SHA256`，与 VM 原件一致 |
+
+**时间说明：** 内核版本字符串中的构建时间显示为 2026 年 12 月 11 日，来自 VM 构建环境的系统时钟设置。该时间戳与商家镜像（2024-05-15 构建）的差异恰可区分自编译内核；镜像身份以文件 SHA256、烧录后实际启动版本及运行状态交叉确认。
+
+### 2.2 烧录后板端信息
+
+```text
+Linux rk356x 4.19.232 #1 SMP Fri Dec 11 14:59:08 CST 2026 aarch64 GNU/Linux
+```
+
+`nproc` 输出为 3，`/proc/cpuinfo` 仅见 processor 0/1/2。
+
+### 2.3 AMP CPU 状态
+
+通过只读方式查询 `/sys/rk_amp/boot_cpu`（`echo status 0x300`）：
+
+```text
+[   64.171429] cpu[300] amp: cpu is on (2)
+[   64.171494] cpu[300] status(1) is on
+```
+
+审计期间未执行 `boot_cpu on/off` 控制操作。源码审计（`kernel/drivers/soc/rockchip/rockchip_amp.c`）确认：`status` 经 `sip_smc_get_amp_info` 查询，`off`/`on` 经 `sip_smc_amp_config` 请求安全固件执行，即副核启停由安全固件中介，单核复位语义与副作用尚未闭环，实测开关操作暂不进行。
+
+### 2.4 Reserved-memory 布局
+
+DTS（`rk3568-amp.dtsi`）确认的四个区域：
+
+| 区域 | 起始地址 | 大小 | 说明 |
+|---|---|---|---|
+| `amp-shmem` | `0x07800000` | 4 MiB | AMP 共享内存区域，no-map |
+| `rpmsg` | `0x07C00000` | 4 MiB | RPMsg 通信区域，no-map |
+| `rpmsg-dma` | `0x08000000` | 1 MiB | RPMsg DMA 预留内存，shared-dma-pool |
+| `mcu` | `0x08200000` | 1 MiB | MCU 相关预留区域，no-map |
+
+注：DTS 定义不证明实际访问与所有权；no-map 不等于已做 cache 同步。HAL 构建参数中 `SHMEM_BASE=0x07800000 / SHMEM_SIZE=0x00400000`、`LINUX_RPMSG_BASE=0x07c00000 / LINUX_RPMSG_SIZE=0x00500000` 与上述布局对应。
+
+---
+
+## 3. 板端系统基线与外设注册
+
+- 用户空间初始化体系：BusyBox init（`/sbin/init -> ../bin/busybox`，PID 1 为 init），非 systemd。后续自启动须走 BusyBox init 脚本机制。
+- 根分区：`/dev/root` 总量 28.5G，已用 36.4M，可用约 27.6G（采集时）。
+- Watchdog：`/dev/watchdog`、`/dev/watchdog0` 已注册；功能未实测，不宣称硬件看门狗行为。
+- SARADC：以 IIO 设备注册，`iio:device0` 对应 `fe720000.saradc`。
+- TTY：`/dev/ttyFIQ0` 为 Linux 调试串口控制台；`/dev/ttyS7` 为板载 RS485；`/dev/ttyS8` 物理接口未确认，不使用。
+- HAL 交叉工具链：GNU Arm Embedded Toolchain 10.2.1（10-2020-q4-major），`arm-none-eabi`。
+- 底板 V2.0（丝印确认，原理图 `iTOP_RK3568_C_MAIN_V20_20260709.pdf`）：板载 RS485 = UART7_M1，方向控制 `RS485_DIR = GPIO0_C6`；UART9_TX/RX_M1 引至排针（J39，TTL 电平）供 v1 Modbus RTU 使用；工作 LED9 = GPIO0_B7，高电平点亮，PWM0 与之复用；USER_LED1 = GPIO3_D2（原理图存在，实物可用性未验证）。
+
+---
+
+## 4. RPMsg 基础设施审计
+
+### 4.1 审计目标
+
+区分三个层次：Linux 内核侧 RPMsg/VirtIO/Mailbox 基础设施是否初始化；AMP SDK 是否具备 OpenAMP/RPMsg-Lite 软件实现；RK3568 HAL 主程序是否实际接入 RPMsg 及端到端通信是否成功。Linux Host 初始化成功不等同于 Linux 与 AMP 已完成消息收发。
+
+DTS 配置：`rpmsg@7c00000`，compatible `rockchip,rk3568-rpmsg`，mailbox 通道 0（rpmsg-rx）/ 3（rpmsg-tx），`rockchip,link-id = <0x03>`，`reg = <0x0 0x7c00000 0x0 0x20000>`。
+
+### 4.2 板端原始输出
+
+#### B1：RPMsg、VirtIO、vring、Mailbox 初始化日志
+
+```bash
+dmesg | grep -iE 'rpmsg|virtio|vring|mailbox'
+```
+
+```text
+[    0.000000] OF: reserved mem: initialized node rpmsg-dma@8000000, compatible id shared-dma-pool
+[    0.361407] platform 7c00000.rpmsg: assigned reserved memory node rpmsg-dma@8000000
+[    1.464830] rockchip-rpmsg 7c00000.rpmsg: rockchip rpmsg platform probe.
+[    1.464876] rockchip-rpmsg 7c00000.rpmsg: assigned reserved memory node rpmsg-dma@8000000
+[    1.464888] rockchip-rpmsg 7c00000.rpmsg: rpdev vdev0: vring0 0x7c00000, vring1 0x7c08000
+[    1.465554] virtio_rpmsg_bus virtio0: rpmsg host is online
+root@rk356x:/#
+```
+
+#### B2：内核启动参数（序列号已脱敏）
+
+```bash
+cat /proc/cmdline
+```
+
+```text
+storagemedia=emmc androidboot.storagemedia=emmc androidboot.mode=normal  androidboot.verifiedbootstate=orange androidboot.serialno=<REDACTED>  rw rootwait earlycon=uart8250,mmio32,0xfe660000 console=ttyFIQ0 root=PARTUUID=614e0000-0000 androidboot.fwver=spl-v1.13,bl31-v1.44,uboot-b7b35050af-12/11/2026
+root@rk356x:/#
+```
+
+#### B3：RPMsg 设备节点与总线设备
+
+```bash
+ls -l /dev/rpmsg* /sys/bus/rpmsg/devices/ /sys/bus/virtio/devices/
+```
+
+```text
+ls: /dev/rpmsg*: No such file or directory
+/sys/bus/rpmsg/devices/:
+total 0
+
+/sys/bus/virtio/devices/:
+total 0
+lrwxrwxrwx    1 root     root             0 Apr 15 00:28 virtio0 -> ../../../devices/platform/7c00000.rpmsg/virtio0
+root@rk356x:/#
+```
+
+结论：VirtIO 设备 `virtio0` 存在；无 `/dev/rpmsg*`，rpmsg devices 为空，endpoint 尚未创建。
+
+#### B4：RPMsg 驱动注册
+
+```bash
+ls -l /sys/bus/rpmsg/drivers/
+```
+
+```text
+total 0
+drwxr-xr-x    2 root     root             0 Apr 15 00:28 rpmsg_chrdev
+root@rk356x:/#
+/bin/list-iodomain.sh version: V1.0.1
+    install io command first!!!
+```
+
+注：`list-iodomain.sh` 输出为附带终端输出，不属于 `ls` 结果。驱动注册不等于 endpoint 已创建。
+
+#### B5：内核配置
+
+```bash
+zcat /proc/config.gz | grep -iE 'RPMSG|VIRTIO|MAILBOX'
+```
+
+```text
+CONFIG_BLK_MQ_VIRTIO=y
+# CONFIG_VIRTIO_BLK is not set
+# CONFIG_SCSI_VIRTIO is not set
+# CONFIG_VIRTIO_NET is not set
+# CONFIG_RPMSG_TTY is not set
+# CONFIG_VIRTIO_CONSOLE is not set
+# CONFIG_HW_RANDOM_VIRTIO is not set
+# CONFIG_DRM_VIRTIO_GPU is not set
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_MENU=y
+# CONFIG_VIRTIO_PCI is not set
+# CONFIG_VIRTIO_BALLOON is not set
+# CONFIG_VIRTIO_INPUT is not set
+CONFIG_MAILBOX=y
+# CONFIG_MAILBOX_TEST is not set
+# Rpmsg drivers
+CONFIG_RPMSG=y
+CONFIG_RPMSG_CHAR=y
+# CONFIG_RPMSG_QCOM_GLINK_RPM is not set
+CONFIG_RPMSG_ROCKCHIP=y
+# CONFIG_RPMSG_ROCKCHIP_TEST is not set
+CONFIG_RPMSG_VIRTIO=y
+# CONFIG_CRYPTO_DEV_VIRTIO is not set
+root@rk356x:/#
+```
+
+### 4.3 Ubuntu VM 与 SDK 工程审计
+
+#### B6：VM 环境与工程路径
+
+```bash
+cd /home/topeet/Linux_SourceCode/AMP/rk356x_amp && uname -a && pwd && git status --short
+```
+
+```text
+Linux ubuntu 5.4.0-150-generic #167~18.04.1-Ubuntu SMP Wed May 24 00:51:42 UTC 2023 x86_64 x86_64 x86_64 GNU/Linux
+/home/topeet/Linux_SourceCode/AMP/rk356x_amp
+fatal: 不是一个 git 仓库（或者直至挂载点 /home/topeet 的任何父目录）
+停止在文件系统边界（未设置 GIT_DISCOVERY_ACROSS_FILESYSTEM）。
+```
+
+结论：VM 为 Ubuntu 18.04；SDK 根目录由 Android Repo 管理（含 `.repo`），非普通 Git 仓库，不应在根目录 `git init`。
+
+#### B7：SDK 目录结构（摘要）
+
+工程包含 `device/ docs/ hal/ kernel/ kernel-rt/ prebuilts/ .repo/ rkbin/ rockdev/ rt-thread/ tools/ u-boot/`。本节为摘要，未保留完整逐行回显。
+
+#### B8：OpenAMP 与 RPMsg-Lite 源码（摘要）
+
+- OpenAMP：`hal/middleware/OpenAMP/open-amp/lib/include/openamp/`（rpmsg.h、rpmsg_virtio.h）及实现；`hal/middleware/OpenAMP/openamp.c:122` 调用 `rpmsg_init_vdev(...)`。
+- RPMsg-Lite：`hal/middleware/rpmsg-lite/lib/include/`（rpmsg_lite.h、rpmsg_queue.h、rpmsg_ns.h 等），实现位于 `lib/rpmsg_lite/`，含 RK3568 平台初始化目录。
+- 已识别 API：`rpmsg_lite_master_init()`、`rpmsg_lite_remote_init()`、`rpmsg_lite_create_ept()`、`rpmsg_lite_send()`、`rpmsg_lite_is_link_up()`。
+
+源码存在不等于当前主程序已执行通信流程。本节为源码检索摘要。
+
+#### B9：RK3568 HAL 主程序（摘要）
+
+- `hal/project/rk3568/src/main.c` 的 `main()` 执行 `HAL_Init()`、`BSP_Init()`、`HAL_GIC_Init()` 与 UART 初始化后进入 WFI 循环，未调用 RPMsg 初始化/测试流程。
+- `hal/project/rk3568/src/test_demo.c` 存在 RPMsg-Lite 测试代码（endpoint 创建、消息发送、master/remote 初始化），但无调用者。
+- `middleware_conf.h:29` 声明 `void rpmsg_init(void);`，声明不等于调用；RK3308 工程中的 `rpmsg_init()` 调用与 RK3568 无关。
+- `TestDemo.map` 中存在 RPMsg-Lite 符号，仅说明参与链接，不证明运行时执行。
+
+本节为源码审计摘要。
+
+### 4.4 RPMsg 定版结论
+
+| 层次 | 当前状态 | 证据 |
+|---|---|---|
+| Linux reserved-memory | 已初始化 | B1 |
+| Rockchip RPMsg Host | 已 probe | B1 |
+| VirtIO / vring | 已初始化 | B1 |
+| Linux RPMsg 内核配置 | 已启用 | B5 |
+| Linux RPMsg 字符驱动 | 驱动目录已注册 | B4 |
+| Linux RPMsg endpoint | 尚未建立 | B3 |
+| AMP SDK OpenAMP / RPMsg-Lite | 源码存在 | B8 |
+| RK3568 HAL 主程序 RPMsg 接入 | 尚未接入 | B9 |
+| Linux 与 AMP 端到端收发 | 尚未验证 | 无成功收发证据 |
+
+**定版结论：项目采用 RPMsg 作为 Linux 与 AMP CPU 间 IPC 路线；Stage 0 不宣称端到端通信已打通。** 后续需完成角色分配、资源表配置、HAL 侧 RPMsg-Lite 初始化接入、endpoint 与命名服务、双向收发及异常恢复验证。
+
+---
+
+## 5. CPU3 HAL GPIO / LED9 执行验证
+
+### 5.1 验证目标
+
+验证 AMP CPU3 能独立执行 HAL 固件 GPIO 控制逻辑，以板载 LED9（GPIO0_B7）的实际闪烁为物理证据。
+
+### 5.2 源码修改
+
+修改文件：
+
+```text
+hal/project/rk3568/src/main.c
+hal/project/rk3568/src/topeet_demo/test_gpio.c
+```
+
+- `main.c`：`//gpio_test();` 改为 `gpio_test();`。
+- `topeet_demo/test_gpio.c`：`HAL_DelayMs(1000);` 改为 `HAL_DelayMs(250); //250ms`。
+- 修改前备份：`main.c.bak-20261213`、`topeet_demo/test_gpio.c.bak-20261213`。
+
+注：`gpio_test()` 为非返回循环，仅作演示验证，不作为后续保护环结构。
+
+### 5.3 构建命令
+
+```bash
+make clean && make -j4 CUR_CPU=3 FIRMWARE_CPU_BASE=0x02800000 DRAM_SIZE=0x00800000 SHMEM_BASE=0x07800000 SHMEM_SIZE=0x00400000 LINUX_RPMSG_BASE=0x07c00000 LINUX_RPMSG_SIZE=0x00500000
+```
+
+### 5.4 构建产物
+
+| 文件 | 大小 | SHA256 |
+|---|---:|---|
+| `TestDemo.elf` | 438132 bytes | `75c974cc35fe7d1ed266fac6e27c7765e32bf3f2ce6bef1b2f9cd9ade8f0e313` |
+| `TestDemo.bin` | 71472 bytes | `9886f126952460179050766fe8ae4bec165b4d96fb6af7a51c68ef5bf8c816f6` |
+| `amp.img` | 76288 bytes | `780e20c6ae7259ce1dc4e6526d745e1e193f8328955f87ec6614f7496cd0b977` |
+
+FIT 检查：loadables = `amp3`，load address `0x02800000`，payload 71472 bytes，payload SHA256 与 `TestDemo.bin` 一致。
+
+### 5.5 RKDevTool 烧录记录
+
+RKDevTool v3.15，仅勾选 AMP 分区：
+
+```text
+测试设备开始
+测试设备成功
+开始下载amp...
+正在下载 amp...(100%)
+下载完成
+```
+
+### 5.6 实际硬件验证
+
+烧录后 LED9 持续闪烁，翻转间隔 250ms（完整闪烁周期约 500ms），与测试程序预期一致，证明 CPU3 HAL 固件实际执行了 GPIO0_B7 控制逻辑。证据文件：`evidence/stage0/20261213_LED9_GPIO0B7_250ms_AMP_CPU3_Blink.mp4`。
+
+**结论：CPU3 HAL 固件独立执行及 GPIO 外设控制验证通过；该验证不代表 RPMsg 通信已建立。**
+
+---
+
+## 6. 整机基线恢复
+
+GPIO 测试后重新烧录自编译整机镜像 `update-selfbuild-20261211.img`，恢复后复验：内核 4.19.232 正常启动，`nproc` 为 3，AMP CPU 状态 on（输出见 2.3）。当前运行基线不是临时 GPIO 测试镜像。
+
+---
+
+## 7. 证据文件组织
+
+```text
+DualCoreGuard/
+├── docs/
+│   └── audit-report.md
+└── evidence/
+    └── stage0/
+        ├── 20261213_LED9_GPIO0B7_250ms_AMP_CPU3_Blink.mp4
+        └── 其他 Stage 0 截图（平铺存放）
+```
+
+B1–B6 保留原始输出；B7–B9 为摘要并已如实标注。固件镜像不入 Git，仅记录指纹。
+
+---
+
+## 8. Stage 0 最终结论
+
+**Stage 0：基础环境与 AMP 独立执行验证完成。尚未完成：Linux↔AMP RPMsg 端到端通信、双串口同框（待 CH340 到货）、UART9/SPI0 例程复现。**
+
+后续按阶段推进：HAL 保护子系统（10ms 保护环、故障状态机、继电器切断）与 RPMsg 链路接入；RPMsg 接入完成前不宣称核间通信打通。
+
+---
+
+**报告版本：** Stage 0 Audit Report
+**日期：** 2026-12-13
+**项目：** DualCoreGuard
