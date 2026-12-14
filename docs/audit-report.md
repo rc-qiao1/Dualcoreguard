@@ -353,3 +353,50 @@ B1–B6 保留原始输出；B7–B9 为摘要并已如实标注。固件镜像�
 **报告版本：** Stage 0 Audit Report
 **日期：** 2026-12-13
 **项目：** DualCoreGuard
+
+## 9. 2026-12-14 节点 D 与 EXT4 修复
+
+### 9.1 双串口同框验收
+
+双串口同框验证通过：
+- Linux 调试串口：COM9，`nproc` 输出为 3。
+- AMP HAL 串口：COM7，成功输出 `CPU(3) Initial OK!`，证明 CPU3 HAL 程序正常启动。
+- 双串口接线、串口输出及运行状态已通过同框截图留证：`evidence/stage0/dual-serial-milestone2.png`。
+
+此前 Windows 曾发生 `MULTIPLE_IRP_COMPLETE_REQUESTS (0x44)` 蓝屏，排查确认与串口驱动冲突有关。卸载旧驱动并安装 WCH 官方驱动后，CH340 串口恢复稳定，未再出现该问题。
+
+### 9.2 EXT4 文件系统修复
+
+此前根文件系统 EXT4 检查错误计数达到 84，存在文件系统异常。经确认 Linux 正常关机后，使用 SHA256 已核验的自编译整机镜像 `update-selfbuild-20261211.img`，通过 RKDevTool v3.15 整体重刷恢复系统。
+
+重刷后连续两次正常启动：
+- 根分区 `/dev/mmcblk0p5` 成功挂载并重新挂载。
+- 两次启动日志均未发现 `EXT4-fs error`。
+- 系统正常进入 Shell。
+
+第二次启动原始日志归档：`evidence/stage0/boot-after-reflash.log`。
+
+限制说明：启动日志显示 `Will skip fsck`，因此本次结论是连续两次启动及 EXT4 挂载日志验收通过，不代表执行过完整 fsck 检查。
+
+遗留日志：`findmnt: command not found`、`PCIe Link Fail`。本次未处理上述非本次修复目标问题。
+
+### 9.3 关机纪律
+
+开发板断电前，Linux 侧必须先执行：
+
+`sync; poweroff`
+
+等待 Linux 输出 `reboot: Power down`，确认 Linux 已正常关机后再断开电源。HAL CPU3 裸机程序可能仍在运行，不将 Linux 关机等同于 CPU3 已停止；未经确认不得擅自执行 CPU3 停止或复位操作。
+
+### 9.4 TIMER3 10ms tick 选型
+
+保护环硬件定时器资源正式选定 TIMER3，目标周期为 10ms。
+
+选型依据：
+1. 官方 `test_demo` 使用 `g_timer[cpu_id]` 的定时器资源组织惯例。
+2. 系统 tick 使用独立 SYS_TIMER，不与 TIMER3 冲突。
+3. TIMER3 输入时钟按 24MHz 计算，10ms 对应 240000 个计数。
+
+重要待核实项：`TIMER_USER_DEFINED` 模式的重装载语义尚未通过源码确认。官方 `timer_test()` 中断路径使用 `TIMER_FREE_RUNNING` 配合 `HAL_TIMER_Start_IT`。编写保护环前，必须检查 `hal_timer.c` 中两种模式的计数、重装载及中断行为，确认哪种模式能够实现计数到零自动重装载并产生周期中断，再确定实际使用模式。
+
+本次仅完成 TIMER3 资源选型，不代表 10ms 周期中断已完成代码实现或硬件验证。
