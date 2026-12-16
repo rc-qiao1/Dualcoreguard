@@ -1,0 +1,69 @@
+DualCoreGuard node F evidence
+Date: 2026-12-16
+Board: Xunwei iTOP-RK3568, baseboard V2.0
+Configuration: CPU0-2 Linux + CPU3 HAL bare-metal
+
+[Formal acceptance: boot partition with CLK_TIMER3 clock claim]
+boot.img SHA256: ae20a91af96f981dbe18644db7c5e10ce322e644a0dcb7772bf7a3aaf24582e3
+amp.img at acceptance still contained HAL_DelayMs(8000) diagnostic delay.
+
+COM7 HAL excerpt:
+********************************
+Hello RK3568 Bare-metal using RK_HAL!
+Rockchip Electronics Co.Ltd
+CPU_ID(3)
+********************************
+[(3) 0.012.807] CPU(3) Initial OK!
+
+GuardTick: TIMER3 started, period=10ms
+GuardTick: tick=100 missed=0
+GuardTick: tick=200 missed=0
+GuardTick: tick=300 missed=0
+GuardTick: tick=400 missed=0
+GuardTick: tick=500 missed=0
+... tick continued in steps of 100 with missed=0 ...
+GuardTick: tick=4700 missed=0
+GuardTick: tick=4800 missed=0
+... tick continued in steps of 100 with missed=0 ...
+GuardTick: tick=9000 missed=0
+GuardTick: tick=9100 missed=0
+
+COM9 Linux excerpt:
+root@rk356x:/# nproc
+3
+
+LED9 flashing: confirmed visually.
+
+Clock claim evidence captured before flashing the delay-removal amp image:
+root@rk356x:/# grep clk_timer3 /sys/kernel/debug/clk/clk_summary
+    clk_timer3                        1        1        0    24000000          0     0  50000
+root@rk356x:/# nproc
+3
+
+[Short re-verification after removing HAL_DelayMs(8000)]
+amp.img SHA256: 009661aa4181919fda57321dcb3f61a4e9ba0b27bc0ee46fbed017a77aa023a1
+Only the amp partition was flashed.
+
+COM7 HAL excerpt:
+********************************
+Hello RK3568 Bare-metal using RK_HAL!
+Rockchip Electronics Co.Ltd
+CPU_ID(3)
+********************************
+[(3) 0.012.808] CPU(3) Initial OK!
+
+GuardTick: TIMER3 started, period=10ms
+GuardTick: tick=100 missed=0
+GuardTick: tick=200 missed=0
+GuardTick: tick=300 missed=0
+GuardTick: tick=400 missed=0
+GuardTick: tick=500 missed=0
+... tick continued in steps of 100 with missed=0 ...
+GuardTick: tick=3300 missed=0
+GuardTick: tick=3400 missed=0
+
+COM9 Linux excerpt:
+root@rk356x:/# nproc
+3
+
+LED9 flashing after delay removal: confirmed visually.

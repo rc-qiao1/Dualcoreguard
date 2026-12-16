@@ -1,0 +1,25 @@
+--- kernel/drivers/irqchip/irq-gic-common.c.bak-20261215	2026-12-15 17:04:59.229150016 +0800
++++ kernel/drivers/irqchip/irq-gic-common.c	2026-12-15 17:05:34.916232871 +0800
+@@ -142,10 +142,22 @@
+ 	 * alone as they are in the redistributor registers on GICv3.
+ 	 */
+ 	for (i = 32; i < gic_irqs; i += 32) {
++#ifdef CONFIG_ROCKCHIP_AMP
++		u32 mask = GICD_INT_EN_CLR_X32;
++		unsigned int j;
++
++		for (j = 0; j < 32; j++) {
++			if (rockchip_amp_need_init_amp_irq(i + j))
++				mask &= ~(1U << j);
++		}
++		writel_relaxed(mask, base + GIC_DIST_ACTIVE_CLEAR + i / 8);
++		writel_relaxed(mask, base + GIC_DIST_ENABLE_CLEAR + i / 8);
++#else
+ 		writel_relaxed(GICD_INT_EN_CLR_X32,
+ 			       base + GIC_DIST_ACTIVE_CLEAR + i / 8);
+ 		writel_relaxed(GICD_INT_EN_CLR_X32,
+ 			       base + GIC_DIST_ENABLE_CLEAR + i / 8);
++#endif
+ 	}
+ 
+ 	if (sync_access)

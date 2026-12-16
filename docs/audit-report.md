@@ -400,3 +400,49 @@ B1–B6 保留原始输出；B7–B9 为摘要并已如实标注。固件镜像�
 重要待核实项：`TIMER_USER_DEFINED` 模式的重装载语义尚未通过源码确认。官方 `timer_test()` 中断路径使用 `TIMER_FREE_RUNNING` 配合 `HAL_TIMER_Start_IT`。编写保护环前，必须检查 `hal_timer.c` 中两种模式的计数、重装载及中断行为，确认哪种模式能够实现计数到零自动重装载并产生周期中断，再确定实际使用模式。
 
 本次仅完成 TIMER3 资源选型，不代表 10ms 周期中断已完成代码实现或硬件验证。
+
+---
+
+## 10. 2026-12-16 节点 F：TIMER3 10ms tick 与 Linux 共存
+
+### 10.1 结论与验收证据
+
+CPU3 HAL 裸机 TIMER3 10ms 周期 tick 与 CPU0–2 Linux 共存验证通过。
+
+- 正式验收：HAL COM7 输出 `GuardTick: TIMER3 started, period=10ms`，tick 从 100 步进到 9100，`missed=0`；Linux COM9 正常进入 shell，`nproc` 输出 3；LED9 闪烁经目击确认。
+- 时钟证据：Linux 执行 `grep clk_timer3 /sys/kernel/debug/clk/clk_summary`，输出 `clk_timer3 1 1 0 24000000 0 0 50000`，即 prepare/enable count 均为 1，时钟频率 24MHz。
+- 删除诊断延时 `HAL_DelayMs(8000)` 后只烧 amp 分区短验：tick 立即启动并运行到 3400，`missed=0`；Linux `nproc=3`；LED9 闪烁经目击确认。
+- 双串口证据摘录：`evidence/stage1/nodeF-dual-serial-20261216.log`。
+
+### 10.2 实现
+
+- 代码：`hal/project/rk3568/src/guard_tick.c`、`guard_tick.h`、`main.c`。
+- TIMER3 使用 `TIMER_FREE_RUNNING`，24MHz 时钟下 `HAL_TIMER_SetCount(TIMER3, 240000)` 对应名义 10ms；`TIMER_USER_DEFINED` 不自动重装载，不用于周期 tick。
+- ISR 只清 TIMER3 中断、结束 GIC 中断并递增 `volatile uint32_t g_tick`，不在中断上下文打印。
+- 主循环按 `delta = g_tick - last_tick` 消费 tick；`delta > 1` 时 `missed += delta - 1`。LED9 每 50 tick 翻转，每 100 tick 输出一次统计。
+- `TIMERn_INTSTATUS` 在 RK3568 TRM 中标为 RO，但 SDK HAL、Linux Rockchip timer 驱动及同族 RK3288 TRM 均支持写 1 清除；本项目按实现与板端运行行为采用写 1 清除，并将 TRM 标注视为文档冲突，不声称 RK3568 TRM 明文规定 W1C。
+
+### 10.3 四处修改与根因链
+
+1. **HAL GIC Distributor 归属（源码与板端证实）**：`main.c` 中 `.cpuAff` 从 `CPU_GET_AFFINITY(3, 0)` 改为 `CPU_GET_AFFINITY(0, 0)`。原配置使 CPU3 HAL 执行 `GIC_DistInit()`，禁用并重配全部 SPI 且将其路由到 CPU3；当时 tick 可运行，但 Linux 在约 0.615s 处停滞。改后 HAL 不再初始化 Distributor，Linux 恢复启动。
+2. **amp-irqs 登记 IRQ144（源码证实）**：`rk3568-amp.dtsi` 的 `amp-irqs` 原先没有 TIMER3 的 GIC INTID 144，新增 `GIC_AMP_IRQ_CFG_ROUTE(144, 0xd0, CPU_GET_AFFINITY(3, 0))`，使 Linux GIC 初始化时按 AMP IRQ 保护其优先级与 CPU3 路由。单独此项不足以恢复 tick。
+3. **gic_dist_config ENABLE/ACTIVE 保护（源码证实，修复保留）**：Linux `gic_dist_config()` 的 priority 循环已有 AMP 保护，但 ENABLE/ACTIVE 批量 clear 原先没有跳过 AMP IRQ；补 mask 排除 `rockchip_amp_need_init_amp_irq()` 返回的 IRQ。单独此项未恢复 tick，其在最终配置中的独立必要性未做单变量板端证明。
+4. **CLK_TIMER3 时钟认领（板端证实）**：`CLK_TIMER3` 是独立时钟门，父时钟为 `xin24m`；原 DTS 无节点认领它，`rockchip-amp` 节点 clocks 列表包含 `CLK_TIMER4/5` 但缺 `CLK_TIMER3`。在 clocks 列表加入 `<&cru CLK_TIMER3>` 后，仅烧 boot 分区即恢复 tick 与 LED，且 Linux 保持 `nproc=3`；`clk_summary` 显示 enable count 为 1。因此时钟未认领是 tick 消失的板端证实根因。
+
+DTS 两项修改的 patch：`kernel/patches/rk3568-amp.dtsi.patch`。GIC 修改的 patch：`kernel/patches/irq-gic-common.c.patch`。HAL `.cpuAff` 修改直接见仓库内 `main.c`。
+
+### 10.4 排除项与未证实项
+
+- “IRQ144 ENABLE 无人写”已排除：`HAL_GIC_Enable()` 调用 `GIC_EnableIRQ()`，源码明确写 GICD ISENABLER。
+- 8 秒延时使能无效，已排除单纯初始化时序问题；该诊断延时已删除并完成短验。
+- 不存在 watchdog 重启循环；约 27 秒周期是人工断电后重测。
+- interrupt storm 仅为推断，未证实，不作为结论。
+- Linux 在 Distributor 被 HAL 全量重配后的精确停滞机理未做 GIC 寄存器回读；已证实的是 HAL 源码行为与板端现象的对应关系。
+
+### 10.5 镜像指纹
+
+- boot.img（CLK_TIMER3 认领版，只烧 boot 分区）SHA256：`ae20a91af96f981dbe18644db7c5e10ce322e644a0dcb7772bf7a3aaf24582e3`
+- amp.img（删除 8 秒诊断延时版，只烧 amp 分区）SHA256：`009661aa4181919fda57321dcb3f61a4e9ba0b27bc0ee46fbed017a77aa023a1`
+- 镜像文件不入 Git，仅在 `firmware/checksums/SHA256SUMS.txt` 记录指纹。
+
+构建注意：SDK 的 `./build.sh hal 3` 打印 `Running build_hal succeeded.` 后仍返回非零状态，`./build.sh hal 3 && ./build.sh ampimg` 会短路后一条命令；本节点实际采用两条命令分开执行。
