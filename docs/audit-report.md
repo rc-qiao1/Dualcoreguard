@@ -446,3 +446,33 @@ DTS 两项修改的 patch：`kernel/patches/rk3568-amp.dtsi.patch`。GIC 修改�
 - 镜像文件不入 Git，仅在 `firmware/checksums/SHA256SUMS.txt` 记录指纹。
 
 构建注意：SDK 的 `./build.sh hal 3` 打印 `Running build_hal succeeded.` 后仍返回非零状态，`./build.sh hal 3 && ./build.sh ampimg` 会短路后一条命令；本节点实际采用两条命令分开执行。
+---
+
+## 11. 2026-12-16 节点 G：故障状态机与锁定语义
+
+### 11.1 结论与验收证据
+
+CPU3 HAL 保护环上的三状态故障状态机（NORMAL / WARNING / FAULT_LATCHED）板端验证通过。本节点使用确定性模拟注入时间线，不宣称真实传感器或真实故障检测完成。
+
+- tick=500：`state NORMAL->WARNING reason=warning_injected (simulated)`，LED9 由慢闪转快闪。
+- tick=1000：`state WARNING->FAULT_LATCHED reason=fault_injected (simulated)`，LED9 常亮。
+- tick=1500：故障仍在时人工清除，输出 `clear rejected: fault still present (simulated)`。
+- tick=1600：故障消失，输出 `fault cleared but state remains FAULT_LATCHED (simulated)`，LED9 仍常亮，证明锁定不自动恢复。
+- tick=2000：故障已消失时人工清除，输出 `clear accepted: FAULT_LATCHED->NORMAL (simulated)`，LED9 恢复慢闪。
+- tick 运行到 2200，全程 `missed=0`；Linux 正常进入 shell，`nproc` 输出 3。
+- 证据摘录：`evidence/stage1/nodeG-state-machine-20261216.log`。
+
+### 11.2 实现
+
+- 代码仅修改 `hal/project/rk3568/src/guard_tick.c`；`main.c` 与 TIMER3 ISR 未改。ISR 仍只清中断、结束 GIC 中断并递增 tick，状态机在主循环逐拍执行。
+- 每拍顺序固定为：采样模拟输入 -> 处理清除请求 -> 状态迁移 -> LED 输出。故障优先级高于预警。
+- WARNING 在预警消失后可回 NORMAL；FAULT_LATCHED 不因故障消失退出，只有当前无故障且收到人工清除请求才回 NORMAL。清除逻辑独立为 `Guard_RequestClear()`，后续 Linux 经 RPMsg 下发人工确认时只替换调用方，双条件语义不变。
+- 清除事件用一次性标志保证 tick=1500 与 tick=2000 各触发一次；主循环即使跨过多个 tick 也逐拍推进状态机，避免跳过清除事件。
+- LED9 全部用 tick 计数驱动，不使用延时：NORMAL 每 50 tick 翻转，WARNING 每 10 tick 翻转，FAULT_LATCHED 常亮；状态切换时以进入该状态的 tick 重置相位。
+- 日志仅在状态变化、清除拒绝/接受及故障消失仍锁定时输出，并明确标注 `(simulated)`。
+
+### 11.3 镜像指纹
+
+- amp.img（节点 G 状态机版，只烧 amp 分区）SHA256：`44e87c7730f7281e257804e0f9f599338a2d3490136001ddee273f5241dfa9fb`
+- `guard_tick.c` SHA256：`375dc11f4f8cbf5fb132eb3f99733c2cf58b2598c9442336fad57e5bb24a4fb6`
+- 镜像文件不入 Git，仅在 `firmware/checksums/SHA256SUMS.txt` 记录指纹。

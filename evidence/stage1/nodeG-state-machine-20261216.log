@@ -1,0 +1,48 @@
+DualCoreGuard node G state-machine evidence
+Date: 2026-12-16 evening
+Amp image SHA256: 44e87c7730f7281e257804e0f9f599338a2d3490136001ddee273f5241dfa9fb
+Fault source: simulated deterministic timeline (not a real sensor/fault)
+
+[Linux COM9 excerpt]
+root@rk356x:/# nproc
+3
+
+[HAL COM7 excerpt]
+****************************************
+  Hello RK3568 Bare-metal using RK_HAL!
+       Rockchip Electronics Co.Ltd
+              CPI_ID(3)
+****************************************
+[(3) 0.012.807] CPU(3) Initial OK!
+
+GuardTick: TIMER3 started, period=10ms
+GuardTick: tick=100 missed=0
+GuardTick: tick=200 missed=0
+GuardTick: tick=300 missed=0
+GuardTick: tick=400 missed=0
+tick=500 state NORMAL->WARNING reason=warning_injected (simulated)
+GuardTick: tick=500 missed=0
+GuardTick: tick=600 missed=0
+GuardTick: tick=700 missed=0
+GuardTick: tick=800 missed=0
+GuardTick: tick=900 missed=0
+tick=1000 state WARNING->FAULT_LATCHED reason=fault_injected (simulated)
+GuardTick: tick=1000 missed=0
+GuardTick: tick=1100 missed=0
+GuardTick: tick=1200 missed=0
+GuardTick: tick=1300 missed=0
+GuardTick: tick=1400 missed=0
+tick=1500 clear rejected: fault still present (simulated)
+GuardTick: tick=1500 missed=0
+tick=1600 fault cleared but state remains FAULT_LATCHED (simulated)
+GuardTick: tick=1600 missed=0
+GuardTick: tick=1700 missed=0
+GuardTick: tick=1800 missed=0
+GuardTick: tick=1900 missed=0
+tick=2000 clear accepted: FAULT_LATCHED->NORMAL (simulated)
+GuardTick: tick=2000 missed=0
+GuardTick: tick=2100 missed=0
+GuardTick: tick=2200 missed=0
+
+[LED9 eyewitness confirmation by Joe]
+Slow blink -> fast blink -> solid on -> still solid after fault cleared -> slow blink.
