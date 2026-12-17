@@ -11,18 +11,19 @@
 #include "hal_pinctrl.h"
 
 #include "guard_tick.h"
+#include "guard_dht11.h"
+#include "hal_saradc.h"
 
 #define GUARD_TIMER3_COUNT       (240000U)
 #define GUARD_PRINT_INTERVAL     (100U)
 #define GUARD_LED_NORMAL_INTERVAL  (50U)
 #define GUARD_LED_WARNING_INTERVAL (10U)
 
-/* 节点 G 模拟注入时间线，单位为 10ms Tick。 */
-#define GUARD_SIM_WARNING_START  (500U)
-#define GUARD_SIM_FAULT_START    (1000U)
-#define GUARD_SIM_CLEAR_REJECT   (1500U)
-#define GUARD_SIM_FAULT_END      (1600U)
-#define GUARD_SIM_CLEAR_ACCEPT   (2000U)
+/* DHT11 真实传感器阈值与采样周期。 */
+#define GUARD_DHT_INTERVAL       (200U)
+#define GUARD_TEMP_WARNING       (25U)
+#define GUARD_TEMP_FAULT         (28U)
+#define GUARD_DHT_FAIL_LIMIT     (3U)
 
 typedef enum {
     GUARD_STATE_NORMAL = 0,
@@ -48,9 +49,15 @@ static uint32_t g_next_print_tick = GUARD_PRINT_INTERVAL;
 /* 故障状态机状态，仅由主循环访问。 */
 static GuardState g_guard_state = GUARD_STATE_NORMAL;
 static uint32_t g_state_since_tick = 0;
-static uint32_t g_clear_reject_done = 0;
-static uint32_t g_clear_accept_done = 0;
-static uint32_t g_fault_gone_logged = 0;
+static uint32_t g_next_dht_tick = GUARD_DHT_INTERVAL;
+static uint8_t g_dht_humidity = 0;
+static uint8_t g_dht_temperature = 0;
+static uint32_t g_dht_fail_count = 0;
+static uint32_t g_dht_valid = 0;
+static uint32_t g_key_fault = 0;
+static uint32_t g_key_candidate = 0;
+static uint32_t g_key_stable = 0;
+static uint32_t g_key_reported = 0;
 
 /* 初始化 LED9：GPIO0_B7。 */
 static HAL_Status GuardTick_LED_Init(void)
@@ -126,7 +133,7 @@ static void GuardState_Enter(GuardState new_state,
         return;
     }
 
-    printf("tick=%lu state %s->%s reason=%s (simulated)\n",
+    printf("tick=%lu state %s->%s reason=%s\n",
            (unsigned long)tick,
            GuardState_Name(g_guard_state),
            GuardState_Name(new_state),
@@ -143,19 +150,19 @@ static void GuardState_Enter(GuardState new_state,
 static void Guard_RequestClear(uint32_t tick, uint32_t fault_present)
 {
     if (g_guard_state != GUARD_STATE_FAULT_LATCHED) {
-        printf("tick=%lu clear ignored: state=%s (simulated)\n",
+        printf("tick=%lu clear ignored: state=%s\n",
                (unsigned long)tick,
                GuardState_Name(g_guard_state));
         return;
     }
 
     if (fault_present != 0U) {
-        printf("tick=%lu clear rejected: fault still present (simulated)\n",
+        printf("tick=%lu clear rejected: fault still present\n",
                (unsigned long)tick);
         return;
     }
 
-    printf("tick=%lu clear accepted: FAULT_LATCHED->NORMAL (simulated)\n",
+    printf("tick=%lu clear accepted: FAULT_LATCHED->NORMAL\n",
            (unsigned long)tick);
     g_guard_state = GUARD_STATE_NORMAL;
     g_state_since_tick = tick;
@@ -184,54 +191,100 @@ static void GuardLED_Update(uint32_t tick)
     }
 }
 
+
+/* SARADC_VIN0 按键: HOME=457 故障注入, BACK=683 人工清除。 */
+static uint32_t GuardKey_Read(void)
+{
+    uint32_t val, key = 0;
+    HAL_SARADC_Start(SARADC, SARADC_POL_MOD, 0);
+    HAL_DelayUs(100);
+    val = HAL_SARADC_GetRaw(SARADC, 0);
+    HAL_SARADC_Stop(SARADC);
+    if (val > 350U && val < 560U) key = 1U;       /* HOME */
+    else if (val >= 560U && val < 820U) key = 2U; /* BACK */
+    return key;
+}
+
+static void GuardKey_Step(uint32_t tick, uint32_t fault_present)
+{
+    uint32_t key;
+    if ((tick % 5U) != 0U) return;
+    key = GuardKey_Read();
+    if (key == g_key_candidate) {
+        if (g_key_stable < 3U) g_key_stable++;
+    } else {
+        g_key_candidate = key;
+        g_key_stable = 1U;
+    }
+    if (g_key_stable < 3U || key == g_key_reported) return;
+    g_key_reported = key;
+    if (key == 1U) {
+        g_key_fault = 1U;
+        printf("tick=%lu key HOME: fault injected (key)\n",
+               (unsigned long)tick);
+    } else if (key == 2U) {
+        printf("tick=%lu key BACK: clear requested\n",
+               (unsigned long)tick);
+        if (fault_present == 0U) g_key_fault = 0U;
+        Guard_RequestClear(tick, fault_present);
+    }
+}
+
 /*
- * 每拍顺序固定：采样模拟输入 -> 处理清除请求 -> 状态迁移 -> LED 输出。
- * 故障优先级高于预警；FAULT_LATCHED 不因故障消失自动退出。
+ * 每拍顺序固定：采样真实传感器 -> 状态迁移 -> LED 输出。
+ * 故障优先级高于预警；FAULT_LATCHED 不因故障消失自动退出，
+ * 人工清除由按键（节点 H2）触发。
  */
 static void GuardState_Step(uint32_t tick)
 {
-    uint32_t warning_present;
-    uint32_t fault_present;
+    uint32_t warning_present = 0U;
+    uint32_t fault_present = 0U;
+    const char *fault_reason = "over_temperature";
 
-    warning_present =
-        (tick >= GUARD_SIM_WARNING_START &&
-         tick < GUARD_SIM_FAULT_START) ? 1U : 0U;
-    fault_present =
-        (tick >= GUARD_SIM_FAULT_START &&
-         tick < GUARD_SIM_FAULT_END) ? 1U : 0U;
-
-    if (tick >= GUARD_SIM_CLEAR_REJECT &&
-        g_clear_reject_done == 0U) {
-        g_clear_reject_done = 1U;
-        Guard_RequestClear(tick, fault_present);
+    if (tick >= g_next_dht_tick) {
+        uint8_t hum = 0, temp = 0;
+        int ret = GuardDHT11_Read(&hum, &temp);
+        g_next_dht_tick = tick + GUARD_DHT_INTERVAL;
+        if (ret == 0) {
+            g_dht_humidity = hum;
+            g_dht_temperature = temp;
+            g_dht_fail_count = 0;
+            g_dht_valid = 1U;
+            printf("tick=%lu DHT11 humidity=%u%% temperature=%uC\n",
+                   (unsigned long)tick, hum, temp);
+        } else {
+            g_dht_fail_count++;
+            printf("tick=%lu DHT11 read failed ret=%d fail_count=%lu\n",
+                   (unsigned long)tick, ret,
+                   (unsigned long)g_dht_fail_count);
+        }
     }
 
-    if (tick >= GUARD_SIM_CLEAR_ACCEPT &&
-        g_clear_accept_done == 0U) {
-        g_clear_accept_done = 1U;
-        Guard_RequestClear(tick, fault_present);
+    GuardKey_Step(tick, (g_dht_valid != 0U &&
+                         g_dht_temperature >= GUARD_TEMP_FAULT) ? 1U : 0U);
+
+    if (g_key_fault != 0U) {
+        fault_present = 1U;
+        fault_reason = "key_injected";
+    } else if (g_dht_fail_count >= GUARD_DHT_FAIL_LIMIT) {
+        fault_present = 1U;
+        fault_reason = "sensor_offline";
+    } else if (g_dht_valid != 0U) {
+        if (g_dht_temperature >= GUARD_TEMP_FAULT) {
+            fault_present = 1U;
+        } else if (g_dht_temperature >= GUARD_TEMP_WARNING) {
+            warning_present = 1U;
+        }
     }
 
     if (fault_present != 0U) {
-        GuardState_Enter(GUARD_STATE_FAULT_LATCHED,
-                         tick,
-                         "fault_injected");
+        GuardState_Enter(GUARD_STATE_FAULT_LATCHED, tick, fault_reason);
     } else if (g_guard_state == GUARD_STATE_FAULT_LATCHED) {
-        if (tick >= GUARD_SIM_FAULT_END &&
-            g_fault_gone_logged == 0U) {
-            g_fault_gone_logged = 1U;
-            printf("tick=%lu fault cleared but state remains "
-                   "FAULT_LATCHED (simulated)\n",
-                   (unsigned long)tick);
-        }
+        /* 故障消失仍锁定，等待人工清除。 */
     } else if (warning_present != 0U) {
-        GuardState_Enter(GUARD_STATE_WARNING,
-                         tick,
-                         "warning_injected");
+        GuardState_Enter(GUARD_STATE_WARNING, tick, "temperature_warning");
     } else {
-        GuardState_Enter(GUARD_STATE_NORMAL,
-                         tick,
-                         "warning_cleared");
+        GuardState_Enter(GUARD_STATE_NORMAL, tick, "temperature_normal");
     }
 
     GuardLED_Update(tick);

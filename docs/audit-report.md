@@ -476,3 +476,26 @@ CPU3 HAL 保护环上的三状态故障状态机（NORMAL / WARNING / FAULT_LATC
 - amp.img（节点 G 状态机版，只烧 amp 分区）SHA256：`44e87c7730f7281e257804e0f9f599338a2d3490136001ddee273f5241dfa9fb`
 - `guard_tick.c` SHA256：`375dc11f4f8cbf5fb132eb3f99733c2cf58b2598c9442336fad57e5bb24a4fb6`
 - 镜像文件不入 Git，仅在 `firmware/checksums/SHA256SUMS.txt` 记录指纹。
+
+## 12. Node H: DHT11 real sensor + SARADC keys (2026-12-17)
+
+Route change: J39 is unpopulated SMT pads on the baseboard backside and USB
+Host VBUS is hard-wired to VCC5V0_SYS (V2.0 schematic p.3), so relay/fan
+load cut-off was dropped. Execution is alarm output + fault latch; no
+load cut-off, contact feedback, or de-energized-safe claim.
+
+- DHT11 on J40 DATA=GPIO3_A2 (10K pull-up, schematic p.18), bit-banged
+  one-wire in guard_dht11.c. DTS disables wireless_bluetooth to release
+  BT wake GPIO3_A2. Read every 200 ticks (2s); >=25C warning,
+  >=28C fault latch, 3 consecutive read failures = sensor_offline.
+  Verified: humidity 25%->91%, temperature 20C->28C by hand warming,
+  NORMAL->WARNING at tick 6200, WARNING->FAULT_LATCHED
+  reason=over_temperature at tick 12400. Each read blocks ~20ms start
+  signal, missed ticks +1 per read (recorded, optimization pending).
+- HOME/BACK keys on SARADC_VIN0 (schematic ADC 457/683, p.15), polled
+  every 5 ticks with 3-sample debounce. CLK_SARADC/PCLK_SARADC claimed
+  in rockchip_amp clocks. HOME injects key fault, BACK requests manual
+  clear. Verified: clear accepted at tick 4980, clear rejected while
+  temperature=28C at tick 13980.
+- Images: boot fac26238a07b2d0f6931594723d875f39d193e42642fce40f0b7c3e9ebf8895e,
+  amp 3f0dc6843f9856278feda6262436b81058b362448751e496fe2d59b98b490799.

@@ -13,6 +13,7 @@
 #include "test_uart.h"
 #include "test_spi.h"
 #include "guard_tick.h"
+#include "guard_dht11.h"
 
 /********************* Private Structure Definition **************************/
 
@@ -188,6 +189,7 @@ void main(void)
     printf("\n");
 
     /* 初始化 TIMER3 Tick 和 LED9。 */
+    GuardDHT11_Test();
     ret = GuardTick_Init();
     if (ret != HAL_OK) {
         printf("GuardTick initialization failed: ret=%d\n", ret);

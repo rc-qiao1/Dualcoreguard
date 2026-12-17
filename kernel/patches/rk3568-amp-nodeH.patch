@@ -1,0 +1,21 @@
+--- kernel/arch/arm64/boot/dts/rockchip/rk3568-amp.dtsi.bak-20261217	2026-12-17 15:01:37.961740137 +0800
++++ kernel/arch/arm64/boot/dts/rockchip/rk3568-amp.dtsi	2026-12-17 15:17:36.209671536 +0800
+@@ -21,7 +21,8 @@
+                 clocks = <&cru SCLK_UART4>, <&cru PCLK_UART4>,
+                          <&cru PCLK_TIMER>, <&cru CLK_TIMER3>, <&cru CLK_TIMER4>, <&cru CLK_TIMER5>,
+                          <&cru ACLK_MCU>, <&cru SCLK_UART9>, <&cru PCLK_UART9>,
+-                        <&cru CLK_SPI0>, <&cru PCLK_SPI0>;
++                        <&cru CLK_SPI0>, <&cru PCLK_SPI0>,
++                         <&cru CLK_SARADC>, <&cru PCLK_SARADC>;
+ 
+                 pinctrl-names = "default", "uart9";
+                 pinctrl-0 = <&uart4m1_xfer &spi0m1_cs0 &spi0m1_pins>;
+@@ -182,3 +183,8 @@
+ 	rockchip,txpoll-period-ms = <1>;
+ 	status = "okay";
+ };
++
++/* DualCoreGuard: GPIO3_A2 is DHT11 DATA on HAL side, release BT wake pin. */
++&wireless_bluetooth {
++status = "disabled";
++};

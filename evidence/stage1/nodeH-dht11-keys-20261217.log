@@ -1,0 +1,12 @@
+DHT11 try=0 ret=0 humidity=27% temperature=19C
+tick=6200 DHT11 humidity=71% temperature=25C
+tick=6200 state NORMAL->WARNING reason=temperature_warning
+tick=12400 DHT11 humidity=91% temperature=28C
+tick=12400 state WARNING->FAULT_LATCHED reason=over_temperature
+tick=4980 key BACK: clear requested
+tick=4980 clear accepted: FAULT_LATCHED->NORMAL
+tick=9800 DHT11 humidity=67% temperature=25C
+tick=9800 state NORMAL->WARNING reason=temperature_warning
+tick=13980 key BACK: clear requested
+tick=13980 clear rejected: fault still present
+tick=14000 DHT11 humidity=88% temperature=28C
