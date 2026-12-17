@@ -511,3 +511,12 @@ Images: boot ed188abeede24618c84311457da6ea99ef1ab8f18e207f5a39f6e8630e64075d,
 amp e5746fb840f4b8b3e7c81d51a47f86128ccb2c2765c7aa26376c93319337cc7d.
 Note: CH340 0x44 BSOD recurred 2026-12-17 15:45 on board power-up with
 serial sessions open; power board first, open COM7/COM9 after boot.
+
+### DHT11 non-blocking + heartbeat (2026-12-17)
+DHT11 read split into GuardDHT11_Start (pull DATA low, return) and
+GuardDHT11_Finish (release + read 40 bits) scheduled 3 ticks later,
+so the 20ms start signal no longer blocks the 10ms protection loop.
+Measured: missed stayed 0 through tick 2436 with DHT11 samples every
+~203 ticks, versus +1 missed per sample before. Heartbeat line every
+100 ticks: heartbeat count, tick, state, missed.
+Amp image bdc98d8859cc4c34be40d68f88296955875a565e192285b5c8355702e5af3734.

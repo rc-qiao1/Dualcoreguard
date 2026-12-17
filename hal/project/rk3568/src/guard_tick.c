@@ -52,6 +52,8 @@ static uint32_t g_next_print_tick = GUARD_PRINT_INTERVAL;
 static GuardState g_guard_state = GUARD_STATE_NORMAL;
 static uint32_t g_state_since_tick = 0;
 static uint32_t g_next_dht_tick = GUARD_DHT_INTERVAL;
+static uint32_t g_dht_finish_tick = 0;
+static uint32_t g_heartbeat = 0;
 static uint8_t g_dht_humidity = 0;
 static uint8_t g_dht_temperature = 0;
 static uint32_t g_dht_fail_count = 0;
@@ -293,9 +295,14 @@ static void GuardState_Step(uint32_t tick)
     uint32_t fault_present = 0U;
     const char *fault_reason = "over_temperature";
 
-    if (tick >= g_next_dht_tick) {
+    if (g_dht_finish_tick == 0U && tick >= g_next_dht_tick) {
+        GuardDHT11_Start();
+        g_dht_finish_tick = tick + 3U;
+    }
+    if (g_dht_finish_tick != 0U && tick >= g_dht_finish_tick) {
         uint8_t hum = 0, temp = 0;
-        int ret = GuardDHT11_Read(&hum, &temp);
+        int ret = GuardDHT11_Finish(&hum, &temp);
+        g_dht_finish_tick = 0;
         g_next_dht_tick = tick + GUARD_DHT_INTERVAL;
         if (ret == 0) {
             g_dht_humidity = hum;
@@ -443,8 +450,11 @@ void GuardTick_Process(void)
 
     /* 到达打印阈值时输出统计信息。 */
     if (current_tick >= g_next_print_tick) {
-        printf("GuardTick: tick=%lu missed=%lu\n",
+        g_heartbeat++;
+        printf("heartbeat=%lu tick=%lu state=%s missed=%lu\n",
+               (unsigned long)g_heartbeat,
                (unsigned long)current_tick,
+               GuardState_Name(g_guard_state),
                (unsigned long)g_missed_ticks);
 
         g_next_print_tick = current_tick + GUARD_PRINT_INTERVAL;

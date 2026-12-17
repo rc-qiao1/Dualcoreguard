@@ -16,17 +16,21 @@ static int dht_wait_level(eGPIO_pinLevel level, uint32_t timeout_us)
     return 0;
 }
 
-int GuardDHT11_Read(uint8_t *humidity, uint8_t *temperature)
+/* Non-blocking phase 1: pull DATA low, return immediately.
+ * Caller waits >=18ms (tick-scheduled), then calls Finish. */
+void GuardDHT11_Start(void)
+{
+    HAL_PINCTRL_SetIOMUX(GPIO_BANK3, GPIO_PIN_A2, PIN_CONFIG_MUX_FUNC0);
+    HAL_GPIO_SetPinDirection(GPIO3, GPIO_PIN_A2, GPIO_OUT);
+    HAL_GPIO_SetPinLevel(GPIO3, GPIO_PIN_A2, GPIO_LOW);
+}
+
+/* Non-blocking phase 2: release bus and read 40 bits (~4ms). */
+int GuardDHT11_Finish(uint8_t *humidity, uint8_t *temperature)
 {
     uint8_t data[5] = {0};
     int i, j;
 
-    HAL_PINCTRL_SetIOMUX(GPIO_BANK3, GPIO_PIN_A2, PIN_CONFIG_MUX_FUNC0);
-
-    /* Start signal: pull low >=18ms, then release. */
-    HAL_GPIO_SetPinDirection(GPIO3, GPIO_PIN_A2, GPIO_OUT);
-    HAL_GPIO_SetPinLevel(GPIO3, GPIO_PIN_A2, GPIO_LOW);
-    HAL_DelayMs(20);
     HAL_GPIO_SetPinLevel(GPIO3, GPIO_PIN_A2, GPIO_HIGH);
     HAL_DelayUs(30);
     HAL_GPIO_SetPinDirection(GPIO3, GPIO_PIN_A2, GPIO_IN);
@@ -54,6 +58,13 @@ int GuardDHT11_Read(uint8_t *humidity, uint8_t *temperature)
     *humidity = data[0];
     *temperature = data[2];
     return 0;
+}
+
+int GuardDHT11_Read(uint8_t *humidity, uint8_t *temperature)
+{
+    GuardDHT11_Start();
+    HAL_DelayMs(20);
+    return GuardDHT11_Finish(humidity, temperature);
 }
 
 void GuardDHT11_Test(void)
