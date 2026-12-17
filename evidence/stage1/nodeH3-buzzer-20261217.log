@@ -1,0 +1,10 @@
+tick=7705 key HOME: fault injected (key)
+tick=7705 state NORMAL->FAULT_LATCHED reason=key_injected
+[HAL INFO] Enable channel=2
+[HAL INFO] Disable channel=2
+[HAL INFO] Enable channel=2
+[HAL INFO] Disable channel=2
+[HAL INFO] Enable channel=2
+[HAL INFO] Disable channel=2
+tick=9285 key BACK: clear requested
+tick=9285 clear accepted: FAULT_LATCHED->NORMAL

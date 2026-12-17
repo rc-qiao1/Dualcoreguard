@@ -499,3 +499,15 @@ load cut-off, contact feedback, or de-energized-safe claim.
   temperature=28C at tick 13980.
 - Images: boot fac26238a07b2d0f6931594723d875f39d193e42642fce40f0b7c3e9ebf8895e,
   amp 3f0dc6843f9856278feda6262436b81058b362448751e496fe2d59b98b490799.
+
+### Node H3 buzzer (2026-12-17)
+Buzzer B1 HS-0636-5V-32R passive, GPIO3_B5/PWM10_M0 = PWM2 channel 2
+(base 0xfe6f0020), 2kHz, 10% duty, GUARD_BUZZER_ENABLE switch.
+CLK_PWM2/PCLK_PWM2 claimed in rockchip_amp. FAULT_LATCHED beeps 3x100ms,
+WARNING 1x. Verified by ear at tick 7705, volume acceptable in library.
+First build aborted in HAL_PWM_Enable because GuardBuzzer_Init call was
+missing (zero handle); fixed and re-verified.
+Images: boot ed188abeede24618c84311457da6ea99ef1ab8f18e207f5a39f6e8630e64075d,
+amp e5746fb840f4b8b3e7c81d51a47f86128ccb2c2765c7aa26376c93319337cc7d.
+Note: CH340 0x44 BSOD recurred 2026-12-17 15:45 on board power-up with
+serial sessions open; power board first, open COM7/COM9 after boot.

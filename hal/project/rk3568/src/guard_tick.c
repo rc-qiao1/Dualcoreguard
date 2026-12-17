@@ -13,6 +13,8 @@
 #include "guard_tick.h"
 #include "guard_dht11.h"
 #include "hal_saradc.h"
+#include "hal_pwm.h"
+#include "hal_bsp.h"
 
 #define GUARD_TIMER3_COUNT       (240000U)
 #define GUARD_PRINT_INTERVAL     (100U)
@@ -58,6 +60,12 @@ static uint32_t g_key_fault = 0;
 static uint32_t g_key_candidate = 0;
 static uint32_t g_key_stable = 0;
 static uint32_t g_key_reported = 0;
+#define GUARD_BUZZER_ENABLE (1U)
+static struct PWM_HANDLE g_buzzer_handle;
+static uint32_t g_beep_until_tick = 0;
+static uint32_t g_beep_count = 0;
+static uint32_t g_beep_next_tick = 0;
+static void GuardBuzzer_Beep(uint32_t tick, uint32_t count);
 
 /* 初始化 LED9：GPIO0_B7。 */
 static HAL_Status GuardTick_LED_Init(void)
@@ -141,6 +149,8 @@ static void GuardState_Enter(GuardState new_state,
 
     g_guard_state = new_state;
     g_state_since_tick = tick;
+    if (new_state == GUARD_STATE_FAULT_LATCHED) GuardBuzzer_Beep(tick, 3U);
+    else if (new_state == GUARD_STATE_WARNING) GuardBuzzer_Beep(tick, 1U);
 }
 
 /*
@@ -191,6 +201,48 @@ static void GuardLED_Update(uint32_t tick)
     }
 }
 
+
+
+/* 蜂鸣器 B1: GPIO3_B5/PWM10_M0 = PWM2 channel 2, 2kHz 方波。 */
+static void GuardBuzzer_Init(void)
+{
+    struct HAL_PWM_CONFIG cfg = {
+        .channel = 2, .periodNS = 500000, .dutyNS = 50000,
+        .polarity = true,
+    };
+    HAL_PINCTRL_SetIOMUX(GPIO_BANK3, GPIO_PIN_B5, PIN_CONFIG_MUX_FUNC5);
+    HAL_PINCTRL_IOFuncSelForPWM10(IOFUNC_SEL_M0);
+    HAL_PWM_Init(&g_buzzer_handle, g_pwm2Dev.pReg, 100000000);
+    HAL_CRU_ClkSetFreq(g_pwm2Dev.clkID, 100000000);
+    HAL_PWM_SetConfig(&g_buzzer_handle, 2, &cfg);
+    HAL_PWM_Disable(&g_buzzer_handle, 2);
+}
+
+static void GuardBuzzer_Beep(uint32_t tick, uint32_t count)
+{
+#if GUARD_BUZZER_ENABLE
+    g_beep_count = count;
+    g_beep_next_tick = tick;
+    g_beep_until_tick = 0;
+#else
+    (void)tick; (void)count;
+#endif
+}
+
+static void GuardBuzzer_Step(uint32_t tick)
+{
+    if (g_beep_until_tick != 0U && tick >= g_beep_until_tick) {
+        HAL_PWM_Disable(&g_buzzer_handle, 2);
+        g_beep_until_tick = 0;
+        g_beep_next_tick = tick + 10U;
+    }
+    if (g_beep_count != 0U && g_beep_until_tick == 0U &&
+        tick >= g_beep_next_tick) {
+        HAL_PWM_Enable(&g_buzzer_handle, 2, HAL_PWM_CONTINUOUS);
+        g_beep_until_tick = tick + 10U;
+        g_beep_count--;
+    }
+}
 
 /* SARADC_VIN0 按键: HOME=457 故障注入, BACK=683 人工清除。 */
 static uint32_t GuardKey_Read(void)
@@ -288,11 +340,13 @@ static void GuardState_Step(uint32_t tick)
     }
 
     GuardLED_Update(tick);
+    GuardBuzzer_Step(tick);
 }
 
 /* 初始化 LED、TIMER3 和对应的 GIC 中断。 */
 HAL_Status GuardTick_Init(void)
 {
+    GuardBuzzer_Init();
     HAL_Status ret;
 
     ret = GuardTick_LED_Init();
