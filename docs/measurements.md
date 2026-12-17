@@ -1,20 +1,28 @@
-# 实测数据记录
+# Measurements
 
-纪律：随做随记，不攒到最后。每条数字三件套：值 + 方法 + 样本量。原始数据（CSV 等）同目录保存。
+## Protection-loop processing phase (2026-12-17)
+Method: at each 10ms tick, GuardState_Step reads TIMER3 CURRENT_VALUE
+(24MHz down-counter, load 240000); phase = 240000 - current, converted
+to microseconds. Phase is the delay from tick interrupt to protection
+processing start. Statistics accumulated in firmware, printed in the
+1s heartbeat line.
 
-| 日期 | 指标 | 值 | 方法 | 样本量 | 备注 |
+| Condition | Samples | min | max | avg | missed |
 |---|---|---|---|---|---|
-| | | | | | |
+| Linux idle | 8120 | 2us | 12us | 4us | 0 |
+| Linux 3-core busy loop | 16800 total | 2us | 12us | 3us | 0 |
 
-## 待测清单（对应说明书验收表）
+Linux full load did not change bare-core phase or missed count.
+DHT11 non-blocking sampling was active during both runs.
 
-- [ ] 数字告警响应（GPIO 输入→输出翻转，P99）
-- [ ] 继电器切断（输入→辅助触点断开，不与 GPIO 时间混报）
-- [ ] Modbus 越限响应
-- [ ] 传感器失效判定
-- [ ] 周期抖动（mean/P95/P99/max）
-- [ ] stress-ng 压满三核前后抖动对比
-- [ ] 断网 30min 补发（丢失/重复/追平时间，口径写明）
-- [ ] 从核恢复耗时
-- [ ] 72h 长稳 RSS/PSS 曲线
-- [ ] 故障定位耗时（10 类注入）
+## DHT11 decoupling (2026-12-17)
+Blocking read: missed +1 per 2s sample (20ms start signal).
+Non-blocking Start/Finish split scheduled by tick: missed stayed 0.
+
+## Fault response
+Key injection to FAULT_LATCHED transition occurs in the same tick as
+debounced key detection (log tick identical); buzzer/LED output in
+the same processing pass. Key sampling period 5 ticks, 3-sample
+debounce, so worst-case key-to-alarm latency is bounded by
+(5*3 + 1) ticks = 160ms by design; temperature path latency is
+bounded by the 2s DHT11 sample period.

@@ -1,0 +1,4 @@
+heartbeat=81 tick=8100 state=NORMAL missed=0 phase_us min=2 max=12 avg=4 n=8100
+# Linux 3-core busy loop started
+heartbeat=100 tick=10000 state=NORMAL missed=0 phase_us min=2 max=12 avg=4 n=10000
+heartbeat=168 tick=16800 state=NORMAL missed=0 phase_us min=2 max=12 avg=3 n=16800

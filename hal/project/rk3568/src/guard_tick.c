@@ -54,6 +54,10 @@ static uint32_t g_state_since_tick = 0;
 static uint32_t g_next_dht_tick = GUARD_DHT_INTERVAL;
 static uint32_t g_dht_finish_tick = 0;
 static uint32_t g_heartbeat = 0;
+static uint32_t g_phase_min = 0xFFFFFFFFU;
+static uint32_t g_phase_max = 0;
+static uint64_t g_phase_sum = 0;
+static uint32_t g_phase_n = 0;
 static uint8_t g_dht_humidity = 0;
 static uint8_t g_dht_temperature = 0;
 static uint32_t g_dht_fail_count = 0;
@@ -291,6 +295,16 @@ static void GuardKey_Step(uint32_t tick, uint32_t fault_present)
  */
 static void GuardState_Step(uint32_t tick)
 {
+    {
+        uint32_t phase = GUARD_TIMER3_COUNT -
+            (uint32_t)HAL_TIMER_GetCount(TIMER3);
+        if (phase < GUARD_TIMER3_COUNT) {
+            if (phase < g_phase_min) g_phase_min = phase;
+            if (phase > g_phase_max) g_phase_max = phase;
+            g_phase_sum += phase;
+            g_phase_n++;
+        }
+    }
     uint32_t warning_present = 0U;
     uint32_t fault_present = 0U;
     const char *fault_reason = "over_temperature";
@@ -451,11 +465,15 @@ void GuardTick_Process(void)
     /* 到达打印阈值时输出统计信息。 */
     if (current_tick >= g_next_print_tick) {
         g_heartbeat++;
-        printf("heartbeat=%lu tick=%lu state=%s missed=%lu\n",
+        printf("heartbeat=%lu tick=%lu state=%s missed=%lu phase_us min=%lu max=%lu avg=%lu n=%lu\n",
                (unsigned long)g_heartbeat,
                (unsigned long)current_tick,
                GuardState_Name(g_guard_state),
-               (unsigned long)g_missed_ticks);
+               (unsigned long)g_missed_ticks,
+               (unsigned long)(g_phase_min / 24U),
+               (unsigned long)(g_phase_max / 24U),
+               (unsigned long)(g_phase_n ? (g_phase_sum / g_phase_n / 24U) : 0U),
+               (unsigned long)g_phase_n);
 
         g_next_print_tick = current_tick + GUARD_PRINT_INTERVAL;
     }
