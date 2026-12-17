@@ -15,6 +15,7 @@
 #include "hal_saradc.h"
 #include "hal_pwm.h"
 #include "hal_bsp.h"
+#include "guard_modbus.h"
 
 #define GUARD_TIMER3_COUNT       (240000U)
 #define GUARD_PRINT_INTERVAL     (100U)
@@ -333,10 +334,14 @@ static void GuardState_Step(uint32_t tick)
         }
     }
 
+    GuardModbus_Step(tick);
     GuardKey_Step(tick, (g_dht_valid != 0U &&
                          g_dht_temperature >= GUARD_TEMP_FAULT) ? 1U : 0U);
 
-    if (g_key_fault != 0U) {
+    if (GuardModbus_Offline()) {
+        fault_present = 1U;
+        fault_reason = "modbus_offline";
+    } else if (g_key_fault != 0U) {
         fault_present = 1U;
         fault_reason = "key_injected";
     } else if (g_dht_fail_count >= GUARD_DHT_FAIL_LIMIT) {
@@ -368,6 +373,7 @@ static void GuardState_Step(uint32_t tick)
 HAL_Status GuardTick_Init(void)
 {
     GuardBuzzer_Init();
+    GuardModbus_Init();
     HAL_Status ret;
 
     ret = GuardTick_LED_Init();

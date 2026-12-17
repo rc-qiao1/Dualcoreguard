@@ -1,0 +1,3 @@
+tick=930 Modbus timeout total=9 fail=9
+heartbeat=10 tick=1000 state=FAULT_LATCHED missed=0 phase_us min=2 max=10 avg=4 n=1000
+tick=2030 Modbus timeout total=20 fail=20

@@ -520,3 +520,14 @@ Measured: missed stayed 0 through tick 2436 with DHT11 samples every
 ~203 ticks, versus +1 missed per sample before. Heartbeat line every
 100 ticks: heartbeat count, tick, state, missed.
 Amp image bdc98d8859cc4c34be40d68f88296955875a565e192285b5c8355702e5af3734.
+
+### Modbus RTU master skeleton (2026-12-17)
+Onboard RS485/UART7 (TX GPIO3_C4, RX GPIO3_C5, M1, DIR GPIO0_C6)
+claimed for HAL: Linux uart7 disabled in rk3568-amp.dtsi, SCLK/PCLK
+UART7 added to rockchip_amp clocks, IRQ155 added to amp-irqs and
+HAL routing table. Master polls slave1 FC03 addr0 qty2 at 9600 every
+1s; RX ISR ring buffer, CRC16 check, exception handling, 300ms
+timeout, 3 consecutive failures -> modbus_offline FAULT_LATCHED.
+Verified without adapter: timeout counting and offline latch,
+missed=0, phase max 10us. Real slave response pending USB-RS485
+adapter arrival.
