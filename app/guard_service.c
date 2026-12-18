@@ -7,6 +7,8 @@
 #include <sys/epoll.h>
 #include "sqlite3.h"
 #include "mqtt_pub.h"
+#include <pthread.h>
+static char g_latest[256] = "no data";
 static int g_mqtt = -1;
 static sqlite3 *g_db;
 
@@ -21,6 +23,33 @@ static void log_line(const char *level, const char *msg)
     fflush(stdout);
 }
 
+static void *http_thread(void *arg)
+{
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(8080), .sin_addr.s_addr = INADDR_ANY };
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0) return NULL;
+    listen(srv, 4);
+    while (1) {
+        int c = accept(srv, NULL, NULL);
+        if (c < 0) continue;
+        char req[512];
+        recv(c, req, sizeof(req), 0);
+        char body[1024];
+        int blen = snprintf(body, sizeof(body),
+            "<html><head><meta charset=utf-8><meta http-equiv=refresh content=2>"
+            "<title>DualCoreGuard</title></head><body>"
+            "<h1>DualCoreGuard Dashboard</h1><pre>%s</pre></body></html>", g_latest);
+        char head[256];
+        int hlen = snprintf(head, sizeof(head),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\n\r\n", blen);
+        send(c, head, hlen, 0);
+        send(c, body, blen, 0);
+        close(c);
+    }
+    return NULL;
+}
 int main(int argc, char **argv)
 {
     int fd = open("/dev/amp_guard", O_RDWR);
@@ -34,7 +63,10 @@ int main(int argc, char **argv)
     }
     g_mqtt = mqtt_connect("192.168.1.2", 1883);
     log_line("info", g_mqtt >= 0 ? "event=mqtt_connected" : "event=mqtt_connect_failed");
-    log_line("info", "event=service_start");
+    pthread_t th;
+    pthread_create(&th, NULL, http_thread, NULL);
+    pthread_detach(th);
+    log_line("info", "event=service_start http=8080");
     int last_state = -1;
     while (1) {
         struct epoll_event events[4];
@@ -49,6 +81,7 @@ int main(int argc, char **argv)
         snprintf(msg, sizeof(msg), "event=status %s", buf);
         log_line("info", msg);
         if (g_mqtt >= 0) mqtt_publish(g_mqtt, "guard/status", buf);
+        strncpy(g_latest, buf, sizeof(g_latest) - 1);
         int state = -1;
         char *p = strstr(buf, "state=");
         if (p) state = atoi(p + 6);
