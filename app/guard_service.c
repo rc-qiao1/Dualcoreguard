@@ -8,6 +8,7 @@
 #include "sqlite3.h"
 #include "mqtt_pub.h"
 #include <pthread.h>
+#include <signal.h>
 static char g_latest[256] = "no data";
 static int g_mqtt = -1;
 static sqlite3 *g_db;
@@ -52,6 +53,7 @@ static void *http_thread(void *arg)
 }
 int main(int argc, char **argv)
 {
+    signal(SIGPIPE, SIG_IGN);
     int fd = open("/dev/amp_guard", O_RDWR);
     if (fd < 0) { perror("open /dev/amp_guard"); return 1; }
     {
@@ -98,7 +100,11 @@ int main(int argc, char **argv)
         char msg[320];
         snprintf(msg, sizeof(msg), "event=status %s", buf);
         log_line("info", msg);
-        if (g_mqtt >= 0) mqtt_publish(g_mqtt, "guard/status", buf);
+        if (g_mqtt >= 0 && mqtt_publish(g_mqtt, "guard/status", buf) != 0) {
+            close(g_mqtt);
+            g_mqtt = mqtt_connect("192.168.1.2", 1883);
+            log_line("warn", g_mqtt >= 0 ? "event=mqtt_reconnected" : "event=mqtt_reconnect_failed");
+        }
         strncpy(g_latest, buf, sizeof(g_latest) - 1);
         int state = -1;
         char *p = strstr(buf, "state=");
