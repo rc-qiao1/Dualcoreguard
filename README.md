@@ -1,42 +1,26 @@
-# DualCoreGuard
+﻿# DualCoreGuard
 
-基于 RK3568 AMP 双系统的工业设备舱状态监测与实时保护终端（台架原型）。
+基于 RK3568 AMP 的工业设备舱监测与实时保护终端（台架原型，未真实部署，未经安全认证）。
 
-把“实时保护”与“业务处理”拆到两个系统：CPU3 裸核跑 10ms 定周期监测、故障判断与保护切断，CPU0–2 Linux 跑自研驱动、数据落盘、MQTT 上报、配置管理与从核健康监测；核间链路按 SDK 审计选路，帧协议自研。
+CPU3 HAL 裸核跑 10ms 保护环：DHT11 温湿度、Modbus RTU 主站（板载 RS485/UART7）、故障状态机+锁存、LED9+蜂鸣器告警、HOME/BACK 按键故障注入与手动清除。CPU0-2 Linux：自研字符驱动 /dev/amp_guard（read/write/poll/ioctl）、epoll 服务、SQLite outbox、MQTT 上报、HTTP dashboard。核间 RPMsg + 自研帧协议（magic/type/seq/len/payload/CRC16，config ack 与超时重发）。
 
-> 状态：设计定型，实施中。指标为目标值，实测后填入并保留测量方法与样本量。台架验证，未做真实部署，未经安全认证。
+## 已验证
 
-## 架构（占位，阶段 0 审计后补图）
-
-```
-Modbus RTU 从站 + GPIO 数字告警
-        │ UART9 TTL（第一版）/ 板载 RS485（第二版）
-CPU3 HAL 裸核：Modbus 轮询｜10ms 保护环｜故障状态机+锁定｜继电器切断（失电安全）+反馈｜心跳
-        │ 核间链路（审计选路，帧协议统一）
-Linux 内核：自研 platform + 字符驱动 /dev/amp_guard
-CPU0–2 Linux 服务：epoll｜SQLite outbox｜MQTT｜配置管理｜从核健康监测｜结构化日志｜诊断包
-        │ MQTT（应用层 ack）
-PC 上位机：Mosquitto + 极简 Web 看板
-```
+- AMP 双系统启动：Linux nproc=3 + CPU3 HAL，10ms tick missed=0
+- DHT11 非阻塞采样、温度阈值告警/锁存、蜂鸣器分级告警
+- Modbus RTU 主站骨架：超时/离线锁存（真从机响应待适配器）
+- RPMsg link-up 与双向 echo（stage2-ipc tag）
+- 帧协议：status 1Hz 上报、config 下发改阈值、ack、坏 CRC 丢弃
+- /dev/amp_guard 驱动与用户态 poll/ioctl 测试
+- 服务：结构化日志、SQLite outbox、MQTT 发布、HTTP dashboard (8080)
 
 ## 目录
 
-- `hal/` — CPU3 裸核固件（保护环、状态机、Modbus 主站）
-- `kernel/` — Linux 驱动（platform + 字符设备）与 DTS 补丁
-- `service/` — Linux 用户态服务（epoll、outbox、MQTT、配置、日志）
-- `protocol/` — 核间帧协议公共头（两侧共用）
-- `tools/` — PC 侧工具（Modbus 模拟从站、故障注入、诊断）
-- `scripts/` — 一键编译/部署/测试脚本
-- `docs/` — 设计文档、审计报告、实测数据
-- `web/` — 极简 Web 看板
+- hal/ CPU3 裸核固件
+- kernel/ Linux RPMsg client 与 amp_guard 驱动
+- app/ 用户态服务与测试程序
+- docs/ 阶段证据文档
 
-## 版本记录（阶段 0 填）
+## 板卡与环境
 
-- SDK：
-- Kernel：
-- 工具链：
-- 板卡：iTOP-3568（商业级 4+32）
-
-## 构建与部署
-
-待阶段 0 基线建立后填写（一键编译/部署脚本在 `scripts/`）。
+iTOP-RK3568 4GB+32GB，底板 V2.0；kernel 4.19.232；HAL 工具链 GNU Arm Embedded 10.2.1。
