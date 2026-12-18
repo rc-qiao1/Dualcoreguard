@@ -6,6 +6,8 @@
 #include <time.h>
 #include <sys/epoll.h>
 #include "sqlite3.h"
+#include "mqtt_pub.h"
+static int g_mqtt = -1;
 static sqlite3 *g_db;
 
 static void log_line(const char *level, const char *msg)
@@ -30,6 +32,8 @@ int main(int argc, char **argv)
     if (sqlite3_open("/tmp/guard_outbox.db", &g_db) == SQLITE_OK) {
         sqlite3_exec(g_db, "CREATE TABLE IF NOT EXISTS outbox(event_id TEXT PRIMARY KEY, ts INTEGER, payload TEXT, sent INTEGER DEFAULT 0);", NULL, NULL, NULL);
     }
+    g_mqtt = mqtt_connect("192.168.1.2", 1883);
+    log_line("info", g_mqtt >= 0 ? "event=mqtt_connected" : "event=mqtt_connect_failed");
     log_line("info", "event=service_start");
     int last_state = -1;
     while (1) {
@@ -44,6 +48,7 @@ int main(int argc, char **argv)
         char msg[320];
         snprintf(msg, sizeof(msg), "event=status %s", buf);
         log_line("info", msg);
+        if (g_mqtt >= 0) mqtt_publish(g_mqtt, "guard/status", buf);
         int state = -1;
         char *p = strstr(buf, "state=");
         if (p) state = atoi(p + 6);
