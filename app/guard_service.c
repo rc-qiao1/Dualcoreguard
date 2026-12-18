@@ -54,7 +54,14 @@ int main(int argc, char **argv)
 {
     int fd = open("/dev/amp_guard", O_RDWR);
     if (fd < 0) { perror("open /dev/amp_guard"); return 1; }
-    write(fd, "25 28", 5);
+    {
+        char cfg[32] = "25 28";
+        FILE *f = fopen("/root/guard.conf", "r");
+        if (f) { if (fgets(cfg, sizeof(cfg), f)) cfg[strcspn(cfg, "\n")] = 0; fclose(f); }
+        write(fd, cfg, strlen(cfg));
+        char m[64]; snprintf(m, sizeof(m), "event=config_loaded value=%s", cfg);
+        log_line("info", m);
+    }
     int ep = epoll_create1(0);
     struct epoll_event ev = { .events = EPOLLIN, .data.fd = fd };
     epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
@@ -73,7 +80,14 @@ int main(int argc, char **argv)
         int n = epoll_wait(ep, events, 4, 5000);
         if (n == 0) {
             log_line("warn", "event=heartbeat_timeout action=resend_config");
-            write(fd, "25 28", 5);
+            {
+        char cfg[32] = "25 28";
+        FILE *f = fopen("/root/guard.conf", "r");
+        if (f) { if (fgets(cfg, sizeof(cfg), f)) cfg[strcspn(cfg, "\n")] = 0; fclose(f); }
+        write(fd, cfg, strlen(cfg));
+        char m[64]; snprintf(m, sizeof(m), "event=config_loaded value=%s", cfg);
+        log_line("info", m);
+    }
             continue;
         }
         char buf[256];
