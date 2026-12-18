@@ -7,6 +7,7 @@
 #include <linux/mutex.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
+#include <linux/sched.h>
 #include "guard_proto.h"
 
 static struct rpmsg_device *g_rpdev;
@@ -49,11 +50,9 @@ static ssize_t amp_guard_read(struct file *file, char __user *buf, size_t count,
     int n;
     if (*ppos > 0)
         return 0;
+    if (wait_event_interruptible(g_wq, g_have_status))
+        return -ERESTARTSYS;
     mutex_lock(&g_lock);
-    if (!g_have_status) {
-        mutex_unlock(&g_lock);
-        return -EAGAIN;
-    }
     n = scnprintf(line, sizeof(line),
         "tick=%u temp=%d.%dC hum=%u.%u%% state=%u modbus_fail=%u seq=%u\n",
         g_status.tick, g_status.temp_c_x10 / 10, g_status.temp_c_x10 % 10,
@@ -100,6 +99,18 @@ static unsigned int amp_guard_poll(struct file *file, poll_table *wait)
     return g_have_status ? (POLLIN | POLLRDNORM) : 0;
 }
 
+#define AMP_GUARD_IOC_MAGIC 'G'
+#define AMP_GUARD_IOC_GET_SEQ _IOR(AMP_GUARD_IOC_MAGIC, 1, unsigned int)
+static long amp_guard_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+    if (cmd == AMP_GUARD_IOC_GET_SEQ) {
+        unsigned int seq = g_status_seq;
+        if (copy_to_user((void __user *)arg, &seq, sizeof(seq)))
+            return -EFAULT;
+        return 0;
+    }
+    return -ENOTTY;
+}
 static const struct file_operations amp_guard_fops = {
     .owner = THIS_MODULE,
     .open = amp_guard_open,
@@ -107,6 +118,7 @@ static const struct file_operations amp_guard_fops = {
     .read = amp_guard_read,
     .write = amp_guard_write,
     .poll = amp_guard_poll,
+    .unlocked_ioctl = amp_guard_ioctl,
 };
 
 static int amp_guard_probe(struct rpmsg_device *rpdev)
