@@ -71,7 +71,11 @@ int main(int argc, char **argv)
     while (1) {
         struct epoll_event events[4];
         int n = epoll_wait(ep, events, 4, 5000);
-        if (n == 0) { log_line("warn", "event=heartbeat_timeout"); continue; }
+        if (n == 0) {
+            log_line("warn", "event=heartbeat_timeout action=resend_config");
+            write(fd, "25 28", 5);
+            continue;
+        }
         char buf[256];
         int r = read(fd, buf, sizeof(buf) - 1);
         if (r <= 0) continue;
