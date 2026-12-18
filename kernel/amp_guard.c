@@ -48,7 +48,7 @@ static ssize_t amp_guard_read(struct file *file, char __user *buf, size_t count,
 {
     char line[160];
     int n;
-    if (*ppos > 0)
+    if (*ppos > 0 && file->private_data == (void *)(uintptr_t)g_status_seq)
         return 0;
     if (wait_event_interruptible(g_wq, g_have_status))
         return -ERESTARTSYS;
@@ -63,7 +63,8 @@ static ssize_t amp_guard_read(struct file *file, char __user *buf, size_t count,
         n = count;
     if (copy_to_user(buf, line, n))
         return -EFAULT;
-    *ppos += n;
+    *ppos = n;
+    file->private_data = (void *)(uintptr_t)g_status_seq;
     return n;
 }
 
