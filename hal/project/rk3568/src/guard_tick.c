@@ -16,6 +16,7 @@
 #include "hal_pwm.h"
 #include "hal_bsp.h"
 #include "guard_modbus.h"
+#include "guard_ipc.h"
 
 #define GUARD_TIMER3_COUNT       (240000U)
 #define GUARD_PRINT_INTERVAL     (100U)
@@ -24,8 +25,8 @@
 
 /* DHT11 真实传感器阈值与采样周期。 */
 #define GUARD_DHT_INTERVAL       (200U)
-#define GUARD_TEMP_WARNING       (25U)
-#define GUARD_TEMP_FAULT         (28U)
+static uint16_t g_temp_warning = 25U;
+static uint16_t g_temp_fault = 28U;
 #define GUARD_DHT_FAIL_LIMIT     (3U)
 
 typedef enum {
@@ -335,8 +336,9 @@ static void GuardState_Step(uint32_t tick)
     }
 
     GuardModbus_Step(tick);
+    GuardIPC_Step(tick);
     GuardKey_Step(tick, (g_dht_valid != 0U &&
-                         g_dht_temperature >= GUARD_TEMP_FAULT) ? 1U : 0U);
+                         g_dht_temperature >= g_temp_fault) ? 1U : 0U);
 
     if (GuardModbus_Offline()) {
         fault_present = 1U;
@@ -348,9 +350,9 @@ static void GuardState_Step(uint32_t tick)
         fault_present = 1U;
         fault_reason = "sensor_offline";
     } else if (g_dht_valid != 0U) {
-        if (g_dht_temperature >= GUARD_TEMP_FAULT) {
+        if (g_dht_temperature >= g_temp_fault) {
             fault_present = 1U;
-        } else if (g_dht_temperature >= GUARD_TEMP_WARNING) {
+        } else if (g_dht_temperature >= g_temp_warning) {
             warning_present = 1U;
         }
     }
@@ -483,4 +485,21 @@ void GuardTick_Process(void)
 
         g_next_print_tick = current_tick + GUARD_PRINT_INTERVAL;
     }
+}
+
+void GuardTick_GetSnapshot(GuardSnapshot *out)
+{
+    out->tick = g_tick;
+    out->temp_c = g_dht_temperature;
+    out->humidity = g_dht_humidity;
+    out->state = (uint8_t)g_guard_state;
+    out->modbus_fail = (uint16_t)GuardModbus_TimeoutCount();
+}
+int GuardTick_SetThresholds(uint16_t warn_c, uint16_t fault_c)
+{
+    if (warn_c < 5U || fault_c <= warn_c || fault_c > 80U) return -1;
+    g_temp_warning = warn_c;
+    g_temp_fault = fault_c;
+    printf("config thresholds warn=%u fault=%u\n", warn_c, fault_c);
+    return 0;
 }

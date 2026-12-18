@@ -14,5 +14,8 @@ uint32_t GuardTick_Get(void);
 
 /* 在主循环中处理 Tick、LED 和统计信息。 */
 void GuardTick_Process(void);
+typedef struct { uint32_t tick; uint8_t temp_c; uint8_t humidity; uint8_t state; uint16_t modbus_fail; } GuardSnapshot;
+void GuardTick_GetSnapshot(GuardSnapshot *out);
+int GuardTick_SetThresholds(uint16_t warn_c, uint16_t fault_c);
 
 #endif
