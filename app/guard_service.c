@@ -5,6 +5,8 @@
 #include <unistd.h>
 #include <time.h>
 #include <sys/epoll.h>
+#include "sqlite3.h"
+static sqlite3 *g_db;
 
 static void log_line(const char *level, const char *msg)
 {
@@ -25,6 +27,9 @@ int main(int argc, char **argv)
     int ep = epoll_create1(0);
     struct epoll_event ev = { .events = EPOLLIN, .data.fd = fd };
     epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
+    if (sqlite3_open("/tmp/guard_outbox.db", &g_db) == SQLITE_OK) {
+        sqlite3_exec(g_db, "CREATE TABLE IF NOT EXISTS outbox(event_id TEXT PRIMARY KEY, ts INTEGER, payload TEXT, sent INTEGER DEFAULT 0);", NULL, NULL, NULL);
+    }
     log_line("info", "event=service_start");
     int last_state = -1;
     while (1) {
@@ -45,6 +50,14 @@ int main(int argc, char **argv)
         if (state != last_state && last_state != -1) {
             snprintf(msg, sizeof(msg), "event=state_change from=%d to=%d", last_state, state);
             log_line("warn", msg);
+            if (g_db) {
+                char sql[512];
+                snprintf(sql, sizeof(sql),
+                    "INSERT OR IGNORE INTO outbox(event_id,ts,payload) VALUES('state-%d-%ld',%ld,'%s');",
+                    state, (long)time(NULL), (long)time(NULL), buf);
+                sqlite3_exec(g_db, sql, NULL, NULL, NULL);
+                log_line("info", "event=outbox_inserted");
+            }
         }
         last_state = state;
     }
