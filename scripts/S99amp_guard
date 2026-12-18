@@ -1,0 +1,15 @@
+﻿#!/bin/sh
+# DualCoreGuard autostart: install to /etc/init.d/S99amp_guard on board
+case "$1" in
+  start)
+    ifconfig eth0 192.168.1.4 up
+    insmod /root/amp_guard.ko
+    sleep 2
+    /root/guard_service > /tmp/guard_service.log 2>&1 &
+    echo "amp_guard started"
+    ;;
+  stop)
+    killall guard_service
+    rmmod amp_guard
+    ;;
+esac
