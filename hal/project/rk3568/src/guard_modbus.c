@@ -88,7 +88,7 @@ static void mb_send_request(uint32_t tick)
     HAL_GPIO_SetPinLevel(GPIO0, GPIO_PIN_C6, GPIO_HIGH);
     for (i = 0; i < 8; i++)
         HAL_UART_SerialOut(g_uart7Dev.pReg, &req[i], 1);
-    HAL_DelayUs(1200); /* last byte out at 9600 */
+    HAL_DelayUs(10000); /* last byte out at 9600 */
     HAL_GPIO_SetPinLevel(GPIO0, GPIO_PIN_C6, GPIO_LOW);
     g_waiting = 1;
     g_deadline = tick + MB_TIMEOUT_TICKS;
