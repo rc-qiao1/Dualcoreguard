@@ -25,3 +25,8 @@ CPU3 HAL 裸核跑 10ms 保护环：DHT11 温湿度、Modbus RTU 主站（板载
 
 iTOP-RK3568 4GB+32GB，底板 V2.0；kernel 4.19.232；HAL 工具链 GNU Arm Embedded 10.2.1。
 
+
+## 构建
+HAL: ./build.sh hal 3 && ./build.sh ampimg，烧 amp 分区
+Kernel: ./build.sh kernel，烧 boot 分区
+驱动/服务: VM ~/rpmsgtest 交叉编译，wget 传板
