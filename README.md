@@ -30,3 +30,6 @@ iTOP-RK3568 4GB+32GB，底板 V2.0；kernel 4.19.232；HAL 工具链 GNU Arm Emb
 HAL: ./build.sh hal 3 && ./build.sh ampimg，烧 amp 分区
 Kernel: ./build.sh kernel，烧 boot 分区
 驱动/服务: VM ~/rpmsgtest 交叉编译，wget 传板
+
+## 架构
+DHT11/Modbus/按键 -> CPU3 HAL 10ms保护环 -> RPMsg帧协议 -> /dev/amp_guard -> epoll服务 -> MQTT/dashboard/SQLite
