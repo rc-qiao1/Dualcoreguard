@@ -8,7 +8,7 @@ CPU3 HAL 裸核跑 10ms 保护环：DHT11 温湿度、Modbus RTU 主站（板载
 
 - AMP 双系统启动：Linux nproc=3 + CPU3 HAL，10ms tick missed=0
 - DHT11 非阻塞采样、温度阈值告警/锁存、蜂鸣器分级告警
-- Modbus RTU 主站骨架：超时/离线锁存（真从机响应待适配器）
+- Modbus RTU 主站：真从机响应验证，方向延时修复
 - RPMsg link-up 与双向 echo（stage2-ipc tag）
 - 帧协议：status 1Hz 上报、config 下发改阈值、ack、坏 CRC 丢弃
 - /dev/amp_guard 驱动与用户态 poll/ioctl 测试
@@ -24,3 +24,4 @@ CPU3 HAL 裸核跑 10ms 保护环：DHT11 温湿度、Modbus RTU 主站（板载
 ## 板卡与环境
 
 iTOP-RK3568 4GB+32GB，底板 V2.0；kernel 4.19.232；HAL 工具链 GNU Arm Embedded 10.2.1。
+
